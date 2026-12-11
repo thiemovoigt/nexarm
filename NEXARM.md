@@ -46,11 +46,22 @@ checksum, and retry reads.
 ## Measured on our arm
 
 Measured, not from Hiwonder's docs: one arm, USB from Linux, December 2026.
-**Controller firmware version unknown** (cmd 0x01 not read yet); the boot log's
-servo firmware check reports `1.0.2`. The 0x08 and 0x32 findings below may
-depend on the controller firmware. Command layouts are from the wiki's
-[section 3.3][wiki-proto] unless noted.
+Controller firmware **ESP32 1.0.0, AT32 1.0.2** (read with cmd 0x01, see
+below; the boot log's `[OTA] ... 1.0.2` is the AT32 version). Command layouts
+are from the wiki's [section 3.3][wiki-proto] unless noted.
 
+- **cmd 0x01 (firmware version) replies with 6 bytes**, not the 3 in the wiki:
+  `FF FF FF 08 01 01 00 00 01 00 02 F3` = ESP32 1.0.0, then AT32 1.0.2. The
+  firmware also logs `[FW] ESP32=1.0.0 AT32=1.0.2`.
+- **Keep about 20 ms between packets.** Servo packets sent back to back were
+  sometimes dropped: acceleration + speed + position in one write moved the
+  servo in 3 of 4 tries, and through a server sending them without gaps,
+  several moves in a row were lost. With 20 ms between packets, 4 of 4 and
+  later 16 of 16 moves arrived. The firmware still logged a `[CB]` line for
+  the lost moves.
+- **Servo goal speed (register 0x2E) works**: with speed 150 the base turned at
+  a steady 147 counts/s; with 1500 a 300-count move took 0.7 s instead of 2.1 s
+  (limited by acceleration 20).
 - USB bridge is a **CH340** (`1a86:7523`); on Linux it appears as `/dev/ttyUSB*`
   (the user needs the `dialout` group).
 - **Opening the port resets the ESP32**, even with DTR/RTS set low in pyserial
@@ -84,18 +95,24 @@ depend on the controller firmware. Command layouts are from the wiki's
   pose it reports as -35.1 deg, and -351 deg would be out of range.
   X, Y and claw land within about 1 mm of the target; Z lifts from a low pose
   fall 10-15 mm short.
-- **0x32 (relative move) did not behave as documented.** We sent the wiki's
-  order, dX, dY, dZ, dPitch (0.1 deg), dRoll, dClaw (int16) + time, with
-  "dZ = +10" and then "dZ = -10", from two poses:
-  - from Z = 280 mm: +10 gave Z -7 mm, pitch -3.6 deg, X and Y unchanged;
-    -10 gave Z +4 mm, pitch +2.6 deg.
-  - from Z = 125 mm: +10 gave X +8 mm, Z -3 mm, pitch -3.3 deg; -10 gave
-    X +11 mm, Z +4 mm, pitch +3.8 deg.
+- **0x32 (relative move): X and Y work as documented, Z does not.** We sent
+  the wiki's order, dX, dY, dZ, dPitch (0.1 deg), dRoll, dClaw (int16) + time.
+  From a mid pose (X 147, Y -2, Z 249, pitch 0), 1000 ms each:
 
-  Y never changed, so a pitch-first order like 0x08's (which would put the
-  +10 in Y) does not explain it either. The wiki's example 2 is consistent
-  with itself: negative dClaw (`F6 FF` = -10) opens the gripper. Not yet
-  retested; steps done as 0x08 moves from the current pose work.
+  | sent | X | Y | Z | pitch |
+  |---|---|---|---|---|
+  | dX +10 | +9 | 0 | -3 | -0.9 |
+  | dX -10 | -6 | 0 | +2 | +0.6 |
+  | dY +10 | -1 | +11 | 0 | 0 |
+  | dY -10 | +1 | -8 | 0 | 0 |
+  | dZ +10 | -2 | 0 | +1 | -2.0 |
+  | dZ -10 | 0 | 0 | 0 | +2.1 |
+
+  So the wiki's field order is right (a pitch-first order like 0x08's is ruled
+  out), but dZ only tilts the wrist. Earlier tests from Z = 280 and Z = 125
+  showed the same (Z -7/+4 and -3/+4 mm for dZ = +10/-10, with pitch changes).
+  The wiki's example 2 is consistent with itself: negative dClaw (`F6 FF` = -10)
+  opens the gripper. Steps done as 0x08 moves from the current pose work.
 - Single-servo position write (cmd 0x03, register 0x2A) works; the base servo
   settles a few counts short of the target.
 - USB commands work in both Bluetooth modes (BLE app and PS3 controller).
